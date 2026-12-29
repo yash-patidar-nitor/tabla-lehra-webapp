@@ -763,15 +763,14 @@ export class LehraAudioEngine {
       line[i] = (raw[i] - 0.62 * delayed) * 0.85;
     }
 
-    // Frequency-aware damping so bass strings sing longer than treble strings
-    const decay = Math.min(0.9965, Math.max(0.986, 0.9962 - (freq - 180) * 0.0000032));
-    const brightness = 0.56; // higher = brighter steel shimmer
-    const jawariBuzz = freq < 900 ? 0.13 : 0.07; // flat bridge grazing buzz
+    // Smooth, natural acoustic decay across bass / mid / treble sitar strings
+    // Pure linear KS loop guarantees monotonic decay without runaway feedback;
+    // bone-jawari grazing bloom is applied outside the loop below.
+    const decay = freq < 220 ? 0.9965 : freq < 420 ? 0.9972 : 0.9980;
+    const brightness = 0.84;
 
     let writeIdx = 0;
     let prevSample = 0;
-    let dcPrevIn = 0;
-    let dcPrevOut = 0;
     for (let n = 0; n < len; n++) {
       // Fractional read for accurate pitch tuning
       let readPos = writeIdx - period;
@@ -784,29 +783,28 @@ export class LehraAudioEngine {
       // Damping lowpass filter
       const lp = (y * brightness + prevSample * (1 - brightness)) * decay;
       prevSample = lp;
+      line[writeIdx] = lp;
 
-      // Nonlinear bone-jawari bridge grazing simulation (asymmetric soft clip bloom)
-      const buzz = lp + jawariBuzz * (lp * lp) - 0.1 * (lp * lp * lp);
-      // 1-pole DC blocker prevents quadratic buzz from accumulating DC offset in the loop
-      const dcFree = buzz - dcPrevIn + 0.992 * dcPrevOut;
-      dcPrevIn = buzz;
-      dcPrevOut = dcFree;
-      const clamped = Math.max(-0.98, Math.min(0.98, dcFree));
-
-      line[writeIdx] = clamped;
-      out[n] = clamped;
+      // Post-loop bone-jawari bridge grazing shaper (natural asymmetric harmonic bloom)
+      out[n] = lp + 0.52 * Math.tanh(lp * 2.2) * Math.abs(lp);
       writeIdx = (writeIdx + 1) % delayLen;
     }
 
-    // Gentle normalization so all pitches have balanced loudness
+    // Normalize and strip any residual DC offset for crisp, balanced output
     let maxAbs = 0.001;
     for (let n = 0; n < len; n++) {
       const a = Math.abs(out[n]);
       if (a > maxAbs) maxAbs = a;
     }
     const norm = 0.88 / maxAbs;
+    let sum = 0;
     for (let n = 0; n < len; n++) {
       out[n] *= norm;
+      sum += out[n];
+    }
+    const mean = sum / len;
+    for (let n = 0; n < len; n++) {
+      out[n] -= mean;
     }
 
     if (this.ksCache.size > 96) {
