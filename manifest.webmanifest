@@ -1,0 +1,18 @@
+{
+  "name": "Lehra Studio — Hindustani Nagma & Taal Companion",
+  "short_name": "Lehra Studio",
+  "description": "Endless Hindustani Lehra/Nagma playback with live beat dial, Tanpura drone, and tempo control for tabla riyaaz.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#11100e",
+  "theme_color": "#11100e",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
