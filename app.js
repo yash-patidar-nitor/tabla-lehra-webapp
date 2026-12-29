@@ -19,12 +19,12 @@ const STORAGE_KEY = 'lehra-studio-prefs-v1';
 
 const DEFAULT_PREFS = {
   taalId: 'teental',
-  raagId: 'bhairavi',
-  scaleId: 'C#3',
-  instrument: 'harmonium',
+  raagId: 'bhimpalasi',
+  scaleId: 'D3',
+  instrument: 'sitar',
   droneTuning: 7,
   fineCents: 0,
-  bpm: 140,
+  bpm: 120,
   theme: 'dark',
   showSwara: true,
   showBol: true,

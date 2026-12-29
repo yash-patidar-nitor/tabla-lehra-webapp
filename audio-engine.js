@@ -21,16 +21,21 @@ export class LehraAudioEngine {
     this.reverbNode = null;
     this.reverbGain = null;
     this.customBus = null;
+    this.sitarBodyIn = null;
+    this.tarafInput = null;
+    this.tarafNodes = [];
+    this.ksCache = new Map();
+    this.lastPlayedFreq = null;
 
     this.callbacks = callbacks; // { onBeat, onCycle, onBpmAutoChange, onCustomState }
 
     // Playback state
     this.isPlaying = false;
     this.mode = 'synth'; // 'synth' | 'custom'
-    this.bpm = 140;
-    this.rootFreq = 138.59; // C#3 default
+    this.bpm = 120;
+    this.rootFreq = 146.83; // D3 default
     this.fineCents = 0;
-    this.instrument = 'harmonium';
+    this.instrument = 'sitar';
     this.droneTuning = 7; // 7=Pa, 5=Ma, 11=Ni, 0=Sa
     this.droneEnabled = true;
     this.clickEnabled = true;
@@ -124,9 +129,22 @@ export class LehraAudioEngine {
 
     // Soft room impulse reverb (procedural, zero asset download)
     this.reverbNode = this.ctx.createConvolver();
-    this.reverbNode.buffer = this._createRoomImpulse(1.9, 2.6);
+    this.reverbNode.buffer = this._createRoomImpulse(2.3, 2.3);
     this.reverbGain = this.ctx.createGain();
     this.reverbGain.gain.value = this.volumes.reverb;
+
+    // Acoustic sitar body (tumba gourd) formant chain
+    this.sitarBodyIn = this._buildSitarBodyChain();
+    this.sitarBodyIn.out.connect(this.lehraBus);
+
+    // Sympathetic taraf string resonance bank (re-tuned per Scale & Raag)
+    this.tarafInput = this.ctx.createGain();
+    this.tarafInput.gain.value = 0.24;
+    this.tarafOutput = this.ctx.createGain();
+    this.tarafOutput.gain.value = 0.55;
+    this.tarafOutput.connect(this.lehraBus);
+    this.sitarBodyIn.out.connect(this.tarafInput);
+    this._rebuildTarafBank();
 
     this.lehraBus.connect(compressor);
     this.lehraBus.connect(this.reverbNode);
@@ -145,6 +163,93 @@ export class LehraAudioEngine {
     // Pre-build short noise buffer for flute breath / click textures
     this.noiseBuffer = this._createNoiseBuffer(1.0);
     this._unlockMobileAudio();
+  }
+
+  _buildSitarBodyChain() {
+    const ctx = this.ctx;
+    const input = ctx.createGain();
+    input.gain.value = 1.0;
+
+    // 1. Tumba gourd low belly resonance
+    const lowBody = ctx.createBiquadFilter();
+    lowBody.type = 'peaking';
+    lowBody.frequency.value = 175;
+    lowBody.Q.value = 1.3;
+    lowBody.gain.value = 4.5;
+
+    // 2. Wooden tabli / soundboard warmth
+    const midBody = ctx.createBiquadFilter();
+    midBody.type = 'peaking';
+    midBody.frequency.value = 480;
+    midBody.Q.value = 1.7;
+    midBody.gain.value = 3.2;
+
+    // 3. Signature bone-jawari singing nasal formant
+    const jawariFormant = ctx.createBiquadFilter();
+    jawariFormant.type = 'peaking';
+    jawariFormant.frequency.value = 1420;
+    jawariFormant.Q.value = 1.5;
+    jawariFormant.gain.value = 5.2;
+
+    // 4. Steel wire air / shimmer
+    const airShelf = ctx.createBiquadFilter();
+    airShelf.type = 'highshelf';
+    airShelf.frequency.value = 3400;
+    airShelf.gain.value = 2.8;
+
+    // 5. Gentle high-end tamer so bridge buzz stays silky, never harsh
+    const tamer = ctx.createBiquadFilter();
+    tamer.type = 'lowpass';
+    tamer.frequency.value = 7200;
+    tamer.Q.value = 0.7;
+
+    input.connect(lowBody);
+    lowBody.connect(midBody);
+    midBody.connect(jawariFormant);
+    jawariFormant.connect(airShelf);
+    airShelf.connect(tamer);
+
+    return { in: input, out: tamer };
+  }
+
+  _rebuildTarafBank() {
+    if (!this.ctx || !this.tarafInput || !this.tarafOutput) return;
+    // Disconnect old sympathetic string resonators
+    this.tarafNodes.forEach((n) => {
+      try {
+        n.bp.disconnect();
+        n.g.disconnect();
+      } catch {}
+    });
+    this.tarafNodes = [];
+
+    const uniqueSemis = new Set([0, 7, 12]);
+    if (this.raag && Array.isArray(this.raag.scale)) {
+      this.raag.scale.forEach((sw) => {
+        const freq = swaraToFreq(sw, 1, 0);
+        if (!freq) return;
+        const semi = Math.round(12 * Math.log2(freq));
+        uniqueSemis.add(semi);
+        if (semi >= 0 && semi <= 7) uniqueSemis.add(semi + 12);
+      });
+    }
+
+    // Build high-Q bandpass resonators mimicking sympathetic steel taraf strings
+    const ctx = this.ctx;
+    uniqueSemis.forEach((semi) => {
+      const f = this.rootFreq * 2 * Math.pow(2, (semi + this.fineCents / 100) / 12);
+      if (f < 180 || f > 4200) return;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = f;
+      bp.Q.value = 46; // long sympathetic ring
+      const g = ctx.createGain();
+      g.gain.value = 0.9;
+      this.tarafInput.connect(bp);
+      bp.connect(g);
+      g.connect(this.tarafOutput);
+      this.tarafNodes.push({ bp, g });
+    });
   }
 
   _unlockMobileAudio() {
@@ -188,9 +293,11 @@ export class LehraAudioEngine {
     this.raag = raag;
     this.beatMap = buildBeatMap(taal);
     this.phrase = getLehraPhrase(raag, taal);
+    this.lastPlayedFreq = null;
     if (this.currentBeat >= taal.beats) {
       this.currentBeat = 0;
     }
+    this._rebuildTarafBank();
   }
 
   setBpm(bpm) {
@@ -204,6 +311,8 @@ export class LehraAudioEngine {
   setScale(freq, fineCents = this.fineCents) {
     this.rootFreq = freq;
     this.fineCents = fineCents;
+    this.ksCache.clear();
+    this._rebuildTarafBank();
   }
 
   setInstrument(name) {
@@ -536,36 +645,176 @@ export class LehraAudioEngine {
     osc.stop(stopAt); lfo.stop(stopAt);
   }
 
-  _playSitar(freq, time, dur, emphasis) {
+  _playSitar(freq, time, dur, emphasis, isSam) {
     const ctx = this.ctx;
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    osc1.type = 'sawtooth';
-    osc2.type = 'triangle';
-    osc1.frequency.setValueAtTime(freq, time);
-    osc2.frequency.setValueAtTime(freq * 2, time);
+    const isVibhagAccent = emphasis >= 0.84;
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(freq * 3.8, time);
-    filter.frequency.exponentialRampToValueAtTime(freq * 1.6, time + Math.max(0.12, dur));
-    filter.Q.value = 2.0;
+    // 1. Synthesize / fetch cached Karplus-Strong plucked baaj string with jawari nonlinearity
+    const ksBuf = this._getSitarKSBuffer(freq, isSam ? 2.4 : Math.max(1.5, Math.min(2.2, dur * 2.1)));
+    const src = ctx.createBufferSource();
+    src.buffer = ksBuf;
 
-    const gain = ctx.createGain();
-    const peak = 0.65 * emphasis;
-    const decayTime = Math.max(0.32, dur * 1.45);
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(peak, time + 0.006);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + decayTime);
+    // Authentic subtle meend (pitch pull/glide from previous note when interval is close)
+    if (this.lastPlayedFreq && this.lastPlayedFreq !== freq) {
+      const ratio = this.lastPlayedFreq / freq;
+      const semitoneDist = Math.abs(12 * Math.log2(ratio));
+      if (semitoneDist <= 3.5 && semitoneDist >= 0.8) {
+        const startRatio = Math.pow(ratio, 0.36); // partial expressive pull
+        const glideTime = Math.min(0.095, Math.max(0.038, dur * 0.19));
+        src.playbackRate.setValueAtTime(startRatio, time);
+        src.playbackRate.exponentialRampToValueAtTime(1.0, time + glideTime);
+      }
+    }
+    this.lastPlayedFreq = freq;
 
-    osc1.connect(filter);
-    osc2.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.lehraBus);
+    const noteGain = ctx.createGain();
+    const peak = (isSam ? 0.92 : 0.78) * emphasis;
+    const totalTail = isSam ? Math.max(1.6, dur * 2.4) : Math.max(1.0, dur * 1.9);
 
-    const stopAt = time + decayTime + 0.03;
-    osc1.start(time); osc2.start(time);
-    osc1.stop(stopAt); osc2.stop(stopAt);
+    noteGain.gain.setValueAtTime(0.0001, time);
+    noteGain.gain.linearRampToValueAtTime(peak, time + 0.004);
+    noteGain.gain.setValueAtTime(peak * 0.9, time + Math.min(dur * 0.75, 0.25));
+    noteGain.gain.exponentialRampToValueAtTime(0.0001, time + totalTail);
+
+    src.connect(noteGain);
+    if (this.sitarBodyIn) {
+      noteGain.connect(this.sitarBodyIn.in);
+    } else {
+      noteGain.connect(this.lehraBus);
+    }
+
+    // 2. Crisp mizrab steel plectrum attack click
+    if (this.noiseBuffer) {
+      const atk = ctx.createBufferSource();
+      atk.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = Math.min(4800, freq * 5.2);
+      bp.Q.value = 3.0;
+      const aGain = ctx.createGain();
+      aGain.gain.setValueAtTime(0.24 * emphasis, time);
+      aGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.016);
+      atk.connect(bp);
+      bp.connect(aGain);
+      aGain.connect(this.sitarBodyIn ? this.sitarBodyIn.in : this.lehraBus);
+      atk.start(time);
+      atk.stop(time + 0.02);
+    }
+
+    src.start(time);
+    src.stop(time + totalTail + 0.04);
+
+    // 3. Subtle high chikari string flick on Sam & vibhag downbeats for authentic solo feel
+    if (isSam || isVibhagAccent) {
+      const chikFreq = this.rootFreq * (isSam ? 4 : 6); // high Sa / high Pa
+      const chikBuf = this._getSitarKSBuffer(chikFreq, 0.95);
+      const cSrc = ctx.createBufferSource();
+      cSrc.buffer = chikBuf;
+      const cGain = ctx.createGain();
+      const cLevel = isSam ? 0.16 : 0.075;
+      const cStart = time + (isSam ? 0.012 : 0.008);
+      cGain.gain.setValueAtTime(0.0001, cStart);
+      cGain.gain.linearRampToValueAtTime(cLevel, cStart + 0.003);
+      cGain.gain.exponentialRampToValueAtTime(0.0001, cStart + 0.72);
+      cSrc.connect(cGain);
+      cGain.connect(this.sitarBodyIn ? this.sitarBodyIn.in : this.lehraBus);
+      cSrc.start(cStart);
+      cSrc.stop(cStart + 0.76);
+    }
+  }
+
+  /**
+   * Generates (and caches) a realistic Karplus-Strong plucked sitar string buffer
+   * featuring bridge pluck comb filtering and subtle bone-jawari nonlinear buzz.
+   */
+  _getSitarKSBuffer(freq, durationSec = 2.0) {
+    const key = `${Math.round(freq * 2)}_${Math.round(durationSec * 4)}`;
+    const cached = this.ksCache.get(key);
+    if (cached) return cached;
+
+    const sr = this.ctx.sampleRate;
+    const len = Math.max(2048, Math.floor(sr * durationSec));
+    const buf = this.ctx.createBuffer(1, len, sr);
+    const out = buf.getChannelData(0);
+
+    const period = sr / Math.max(55, freq);
+    const delayLen = Math.max(2, Math.ceil(period) + 2);
+    const line = new Float32Array(delayLen);
+
+    // Deterministic plucked excitation at bridge position (~14% along string)
+    // Gives consistent bright sitar harmonic spectrum across notes
+    const pluckOffset = Math.max(1, Math.floor(period * 0.14));
+    let seed = Math.round(freq * 137) >>> 0;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    const excitLen = Math.min(delayLen, Math.floor(period));
+    const raw = new Float32Array(excitLen);
+    for (let i = 0; i < excitLen; i++) {
+      // Blend crisp noise with soft triangular pluck contour
+      const tri = i < pluckOffset ? i / pluckOffset : 1 - (i - pluckOffset) / Math.max(1, excitLen - pluckOffset);
+      raw[i] = (rand() * 2 - 1) * 0.72 + (tri * 2 - 1) * 0.34;
+    }
+    // Bridge comb-notch creates realistic sitar overtone spacing
+    for (let i = 0; i < excitLen; i++) {
+      const delayed = i >= pluckOffset ? raw[i - pluckOffset] : 0;
+      line[i] = (raw[i] - 0.62 * delayed) * 0.85;
+    }
+
+    // Frequency-aware damping so bass strings sing longer than treble strings
+    const decay = Math.min(0.9965, Math.max(0.986, 0.9962 - (freq - 180) * 0.0000032));
+    const brightness = 0.56; // higher = brighter steel shimmer
+    const jawariBuzz = freq < 900 ? 0.13 : 0.07; // flat bridge grazing buzz
+
+    let writeIdx = 0;
+    let prevSample = 0;
+    let dcPrevIn = 0;
+    let dcPrevOut = 0;
+    for (let n = 0; n < len; n++) {
+      // Fractional read for accurate pitch tuning
+      let readPos = writeIdx - period;
+      if (readPos < 0) readPos += delayLen;
+      const r0 = Math.floor(readPos) % delayLen;
+      const r1 = (r0 + 1) % delayLen;
+      const frac = readPos - Math.floor(readPos);
+      const y = line[r0] * (1 - frac) + line[r1] * frac;
+
+      // Damping lowpass filter
+      const lp = (y * brightness + prevSample * (1 - brightness)) * decay;
+      prevSample = lp;
+
+      // Nonlinear bone-jawari bridge grazing simulation (asymmetric soft clip bloom)
+      const buzz = lp + jawariBuzz * (lp * lp) - 0.1 * (lp * lp * lp);
+      // 1-pole DC blocker prevents quadratic buzz from accumulating DC offset in the loop
+      const dcFree = buzz - dcPrevIn + 0.992 * dcPrevOut;
+      dcPrevIn = buzz;
+      dcPrevOut = dcFree;
+      const clamped = Math.max(-0.98, Math.min(0.98, dcFree));
+
+      line[writeIdx] = clamped;
+      out[n] = clamped;
+      writeIdx = (writeIdx + 1) % delayLen;
+    }
+
+    // Gentle normalization so all pitches have balanced loudness
+    let maxAbs = 0.001;
+    for (let n = 0; n < len; n++) {
+      const a = Math.abs(out[n]);
+      if (a > maxAbs) maxAbs = a;
+    }
+    const norm = 0.88 / maxAbs;
+    for (let n = 0; n < len; n++) {
+      out[n] *= norm;
+    }
+
+    if (this.ksCache.size > 96) {
+      const firstKey = this.ksCache.keys().next().value;
+      this.ksCache.delete(firstKey);
+    }
+    this.ksCache.set(key, buf);
+    return buf;
   }
 
   _playFlute(freq, time, dur, emphasis) {
@@ -652,39 +901,28 @@ export class LehraAudioEngine {
 
   _pluckTanpuraString(freq, time, duration) {
     const ctx = this.ctx;
-    // Two slightly detuned oscillators recreate authentic jawari shimmer
-    const oscA = ctx.createOscillator();
-    const oscB = ctx.createOscillator();
-    oscA.type = 'sawtooth';
-    oscB.type = 'sawtooth';
-    oscA.frequency.setValueAtTime(freq, time);
-    oscB.frequency.setValueAtTime(freq * 1.0028, time);
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(freq * 2.2, time);
-    filter.frequency.exponentialRampToValueAtTime(freq * 4.1, time + duration * 0.45);
-    filter.frequency.exponentialRampToValueAtTime(freq * 1.8, time + duration);
-    filter.Q.value = 1.2;
+    // Physically modeled long jawari-bridge string pluck for richer, authentic tanpura bloom
+    const buf = this._getSitarKSBuffer(freq, Math.min(3.8, duration));
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
 
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 1950;
+    lp.frequency.setValueAtTime(freq * 2.6, time);
+    lp.frequency.exponentialRampToValueAtTime(Math.min(2400, freq * 5.2), time + duration * 0.4);
+    lp.frequency.exponentialRampToValueAtTime(Math.max(420, freq * 2.0), time + duration);
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(0.14, time + 0.14);
+    gain.gain.linearRampToValueAtTime(0.32, time + 0.16);
     gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
 
-    oscA.connect(filter);
-    oscB.connect(filter);
-    filter.connect(lp);
+    src.connect(lp);
     lp.connect(gain);
     gain.connect(this.droneBus);
 
-    const stopAt = time + duration + 0.05;
-    oscA.start(time); oscB.start(time);
-    oscA.stop(stopAt); oscB.stop(stopAt);
+    src.start(time);
+    src.stop(time + duration + 0.06);
   }
 
   /* ================= CUSTOM AUDIO LOOP ================= */
