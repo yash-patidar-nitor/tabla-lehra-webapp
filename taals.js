@@ -143,6 +143,24 @@ export const RAAGS = [
     },
   },
   {
+    id: 'bhimpalasi',
+    name: 'Bhimpalasi',
+    thaat: 'Kafi',
+    mood: 'Soulful & nostalgic (afternoon)',
+    droneNote: 7, // Pa
+    scale: ['n_', 'S', 'g', 'm', 'P', 'n', "S'", 'D', 'R'],
+    phrases: {
+      16: ['S', 'g', 'm', 'P', 'n', "S'", 'n', 'D', 'P', 'm', 'g', 'm', 'g', 'R', 'S', 'n_'],
+      12: ['S', 'g', 'm', 'P', 'n', 'D', 'P', 'm', 'g', 'R', 'S', 'n_'],
+      10: ['S', 'g', 'm', 'P', 'n', 'D', 'P', 'm', 'g', 'R'],
+      7:  ['n_', 'S', 'g', 'm', 'P', 'g', 'R'],
+      8:  ['S', 'g', 'm', 'P', 'm', 'g', 'R', 'n_'],
+      6:  ['S', 'g', 'm', 'P', 'g', 'R'],
+      14: ['S', 'g', 'm', 'P', 'n', "S'", 'n', 'D', 'P', 'm', 'g', 'm', 'g', 'R'],
+      9:  ['S', 'g', 'm', 'P', 'D', 'P', 'm', 'g', 'R'],
+    },
+  },
+  {
     id: 'shivranjani',
     name: 'Shivranjani',
     thaat: 'Kafi',

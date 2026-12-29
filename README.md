@@ -5,7 +5,7 @@ A mobile-friendly, offline-ready Hindustani **Lehra / Nagma & Taal Companion** b
 ## Features
 
 - **10 Classical Taals**: Teental (16), Jhaptaal (10), Ektaal (12), Rupak (7 — starts on Khali), Keherwa (8), Dadra (6), Deepchandi (14), Dhamar (14), Ada Chautaal (14), and Matta Taal (9) with vibhag markers and theka bols.
-- **6 Raags**: Yaman, Bhairavi, Bhairav, Malkauns, Bageshri, and Shivranjani with cyclically resolving lehra melodies.
+- **7 Raags**: Yaman, Bhairavi, Bhairav, Malkauns, Bageshri, Bhimpalasi, and Shivranjani with cyclically resolving lehra melodies.
 - **Zero-Drift Web Audio Synth**:
   - 4 instrument timbres: Harmonium, Sarangi, Sitar Pluck, and Bansuri Flute.
   - Shimmering Tanpura 4-string drone (`Pa`, `Ma`, `Ni`, or `Sa` tuning).
